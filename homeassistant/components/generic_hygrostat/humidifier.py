@@ -23,7 +23,6 @@ from homeassistant.const import (
     CONF_DEVICE_CLASS,
     CONF_NAME,
     CONF_UNIQUE_ID,
-    EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -55,6 +54,7 @@ from homeassistant.helpers.event import (
     async_track_time_interval,
 )
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
+from homeassistant.helpers.start import async_at_start
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
@@ -294,9 +294,9 @@ class GenericHygrostat(HumidifierEntity, RestoreEntity):
                 )
             )
 
-        async def _async_startup(event: Event | None) -> None:
+        async def _async_startup(hass: HomeAssistant) -> None:
             """Init on startup."""
-            sensor_state = self.hass.states.get(self._sensor_entity_id)
+            sensor_state = hass.states.get(self._sensor_entity_id)
             if sensor_state is None or sensor_state.state in (
                 STATE_UNKNOWN,
                 STATE_UNAVAILABLE,
@@ -309,7 +309,8 @@ class GenericHygrostat(HumidifierEntity, RestoreEntity):
 
             await self._async_sensor_update(sensor_state)
 
-        self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_START, _async_startup)
+        if not self.hass.is_running:
+            self.async_on_remove(async_at_start(self.hass, _async_startup))
 
         last_extra_data = await self.async_get_last_extra_data()
         restored_data = (
@@ -359,7 +360,7 @@ class GenericHygrostat(HumidifierEntity, RestoreEntity):
         if self._state is None:
             self._state = False
 
-        await _async_startup(None)  # init the sensor
+        await _async_startup(self.hass)  # init the sensor
         self._async_switch_changed(self.hass.states.get(self._switch_entity_id))
 
     @override
@@ -647,7 +648,10 @@ class GenericHygrostat(HumidifierEntity, RestoreEntity):
 
     async def _async_recheck(self, _now: datetime) -> None:
         """Check the humidity again after the minimum cycle duration."""
-        if self.hass.is_stopping:
+        if (
+            not self.hass.is_running
+            or self.hass.states.get(self._sensor_entity_id) is None
+        ):
             return
         # Passing the time would make this a keep-alive call
         await self._async_operate()
