@@ -1402,11 +1402,11 @@ class _TrackPointUTCTime:
         """Initialize track job."""
         loop = self.hass.loop
         self._cancel_callback = loop.call_at(
-            loop.time() + self.expected_fire_timestamp - time.time(), self
+            loop.time() + self.expected_fire_timestamp - time.time(), self, self.job
         )
 
     @callback
-    def __call__(self) -> None:
+    def __call__(self, _: Any) -> None:
         """Call the action.
 
         We implement this as __call__ so when debug logging logs the object
@@ -1422,7 +1422,7 @@ class _TrackPointUTCTime:
         if (delta := (self.expected_fire_timestamp - time_tracker_timestamp())) > 0:
             _LOGGER.debug("Called %f seconds too early, rearming", delta)
             loop = self.hass.loop
-            self._cancel_callback = loop.call_at(loop.time() + delta, self)
+            self._cancel_callback = loop.call_at(loop.time() + delta, self, self.job)
             return
 
         self.hass.async_run_hass_job(self.job, self.utc_point_in_time)

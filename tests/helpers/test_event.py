@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Callable
 import contextlib
 from datetime import date, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from astral import LocationInfo
 import astral.sun
@@ -20,9 +20,11 @@ from pytest_homeassistant.common import (
 from homeassistant import core as ha
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import (
+    CALLBACK_TYPE,
     Event,
     EventStateChangedData,
     EventStateReportedData,
+    HassJob,
     HomeAssistant,
     callback,
 )
@@ -34,6 +36,7 @@ from homeassistant.helpers.event import (
     TrackStates,
     TrackTemplate,
     TrackTemplateResult,
+    async_call_at,
     async_call_later,
     async_has_entity_registry_updated_listeners,
     async_track_device_registry_updated_event,
@@ -5538,3 +5541,67 @@ async def test_async_track_state_report_change_event(hass: HomeAssistant) -> Non
         "light.bowl": ["on", "on", "off", "off"],
         "light.top": ["on", "on", "off", "off"],
     }
+
+
+@pytest.mark.parametrize(
+    "schedule",
+    [
+        pytest.param(
+            lambda hass, job: async_call_at(hass, job, hass.loop.time() + 60),
+            id="call_at",
+        ),
+        pytest.param(
+            lambda hass, job: async_call_later(hass, 60, job),
+            id="call_later",
+        ),
+        pytest.param(
+            lambda hass, job: async_track_point_in_time(
+                hass, job, dt_util.now() + timedelta(seconds=60)
+            ),
+            id="track_point_in_time",
+        ),
+        pytest.param(
+            lambda hass, job: async_track_point_in_utc_time(
+                hass, job, dt_util.utcnow() + timedelta(seconds=60)
+            ),
+            id="track_point_in_utc_time",
+        ),
+    ],
+)
+async def test_cancel_on_shutdown(
+    hass: HomeAssistant,
+    schedule: Callable[[HomeAssistant, HassJob[[datetime], None]], CALLBACK_TYPE],
+) -> None:
+    """Test only jobs marked as cancel_on_shutdown are cancelled on shutdown."""
+    cancelled_job = Mock()
+    kept_job = Mock()
+    schedule(hass, HassJob(callback(cancelled_job), cancel_on_shutdown=True))
+    schedule(hass, HassJob(callback(kept_job)))
+
+    await hass.async_stop()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+    await hass.async_block_till_done()
+
+    cancelled_job.assert_not_called()
+    kept_job.assert_called_once()
+
+
+async def test_track_point_in_time_rearm_cancel_on_shutdown(
+    hass: HomeAssistant,
+) -> None:
+    """Test a timer rearmed after firing too early is still cancelled on shutdown."""
+    cancelled_job = Mock()
+    kept_job = Mock()
+    point_in_time = dt_util.utcnow() + timedelta(seconds=60)
+    async_track_point_in_utc_time(
+        hass, HassJob(callback(cancelled_job), cancel_on_shutdown=True), point_in_time
+    )
+    async_track_point_in_utc_time(hass, HassJob(callback(kept_job)), point_in_time)
+    async_fire_time_changed(hass, point_in_time - timedelta(seconds=30), fire_all=True)
+
+    await hass.async_stop()
+    async_fire_time_changed(hass, point_in_time + timedelta(seconds=1))
+    await hass.async_block_till_done()
+
+    cancelled_job.assert_not_called()
+    kept_job.assert_called_once()

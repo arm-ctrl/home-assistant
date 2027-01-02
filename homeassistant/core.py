@@ -1345,7 +1345,7 @@ class HomeAssistant:
             if (
                 not handle.cancelled()
                 and (args := handle._args)  # noqa: SLF001
-                and type(job := args[0]) is HassJob
+                and type(job := args[-1]) is HassJob
                 and job.cancel_on_shutdown
             ):
                 handle.cancel()
