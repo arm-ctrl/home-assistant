@@ -1401,6 +1401,7 @@ class _TrackPointUTCTime:
     def async_attach(self) -> None:
         """Initialize track job."""
         loop = self.hass.loop
+        # Shutdown looks for the job in the last argument of the timer handle
         self._cancel_callback = loop.call_at(
             loop.time() + self.expected_fire_timestamp - time.time(), self, self.job
         )
